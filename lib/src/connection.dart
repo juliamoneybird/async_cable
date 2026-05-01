@@ -48,6 +48,7 @@ class Connection implements AsyncCableConnection {
 
   final Map<String, Completer<StreamController>> _pending = {};
   final Map<String, StreamController> _controllers = {};
+  final Map<String, List<dynamic>> _pendingMessages = {};
   StreamSubscription? _websocketSubscription;
   Timer? _pingTimer;
   bool _isClosed = false;
@@ -156,6 +157,7 @@ class Connection implements AsyncCableConnection {
               onCancel: () => _unsubscribe(identifier));
           _controllers[identifier] = controller;
           completer.complete(controller);
+          _pendingMessages.remove(identifier)?.forEach(controller.add);
         } else {
           _closeWithError(AsyncCableProtocolError(
               "Received unexpected $data message for unknown channel $identifier"));
@@ -177,6 +179,8 @@ class Connection implements AsyncCableConnection {
 
         if (controller != null) {
           controller.add(message["message"]);
+        } else if (_pending.containsKey(identifier)) {
+          _pendingMessages.putIfAbsent(identifier, () => []).add(message["message"]);
         } else {
           _closeWithError(AsyncCableProtocolError(
               "Received unexpected $data message for unknown channel $identifier"));
@@ -244,6 +248,7 @@ class Connection implements AsyncCableConnection {
       }
       return true;
     });
+    _pendingMessages.clear();
     _pending.removeWhere((_, completer) {
       // should always be true:
       if (!completer.isCompleted) {
@@ -270,6 +275,7 @@ class Connection implements AsyncCableConnection {
       }
     }
     _controllers.clear();
+    _pendingMessages.clear();
     for (final completer in _pending.values) {
       // should always be true:
       if (!completer.isCompleted) {
@@ -320,6 +326,7 @@ class Connection implements AsyncCableConnection {
 
   void _unsubscribe(String identifier) {
     _controllers.remove(identifier);
+    _pendingMessages.remove(identifier);
 
     if (!isClosed) {
       _websocket.add(json.encode({
